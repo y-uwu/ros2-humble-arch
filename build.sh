@@ -18,7 +18,8 @@
 #   check   Lists every library or folder that the CMake files in /opt/ros/humble
 #           point to but that isn't installed. Each one would make find_package
 #           fail in your workspaces (PATCHES.md #16). Then checks that sourcing
-#           ROS turns on the settings for course code (PATCHES.md #17).
+#           ROS turns on the settings for course code (PATCHES.md #17), and
+#           that RViz, MoveIt and your workspaces get assimp 5.2.2 (PATCHES.md #18).
 #
 # It never edits your shell config or sudoers. sudo asks for your password
 # whenever makepkg installs something.
@@ -230,12 +231,36 @@ PY
     if [[ -n ${CMAKE_TOOLCHAIN_FILE:-} && $CMAKE_TOOLCHAIN_FILE != "$want" ]]; then
         say "note: this shell sets CMAKE_TOOLCHAIN_FILE=$CMAKE_TOOLCHAIN_FILE, so the course-code settings are off here"
     fi
+    check_assimp "$root"
     local link=${COLCON_HOME:-$HOME/.colcon}/metadata/ros2-humble-arch.meta
     if [[ -L $link || -e $link ]]; then
         say "note: $link is from an earlier version and no longer used; colcon reports it missing. Remove it:"
         echo "    rm -f $link"
     fi
     say "check done: nothing missing"
+}
+
+# (PATCHES.md #18) RViz and MoveIt load meshes with assimp. They must get the
+# assimp 5.2.2 in /opt/ros/humble/lib, never Arch's newer one, and so must
+# find_package(assimp) in a workspace with ROS sourced (rviz_rendering's CMake
+# files call it for every package that builds against RViz).
+check_assimp() {
+    local root=$1 lib out tmp found
+    for lib in "$root/lib/librviz_rendering.so" "$root/lib/libgeometric_shapes.so"; do
+        out=$(env -i HOME="$HOME" PATH=/usr/bin:/bin bash -c ". $root/setup.bash >/dev/null 2>&1; ldd $lib" | grep libassimp) \
+            || die "$lib does not link assimp (PATCHES.md #18)"
+        [[ $out == *"=> $root/lib/libassimp.so.5 "* ]] \
+            || die "$lib loads the wrong assimp (PATCHES.md #18):$(printf '\n    %s' "$out")"
+    done
+    tmp=$(mktemp -d)
+    printf '%s\n' 'cmake_minimum_required(VERSION 3.16)' 'project(assimp_check CXX)' \
+        'find_package(rviz_assimp_vendor REQUIRED)' 'message(STATUS "assimp_CONFIG=${assimp_CONFIG}")' > "$tmp/CMakeLists.txt"
+    found=$(env -i HOME="$HOME" PATH=/usr/bin:/bin bash -c ". $root/setup.bash >/dev/null 2>&1; cmake -S $tmp -B $tmp/build 2>&1" \
+            | sed -n 's/^-- assimp_CONFIG=//p')
+    rm -rf "$tmp"
+    [[ $found == "$root/lib/cmake/assimp-5.2/assimpConfig.cmake" ]] \
+        || die "with ROS sourced, CMake finds assimp at '${found:-nowhere}' instead of $root/lib/cmake/assimp-5.2 (PATCHES.md #18)"
+    echo "    assimp: RViz, MoveIt and CMake all use $root/lib/libassimp.so.5 (5.2.2)"
 }
 
 stages=()

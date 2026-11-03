@@ -2,7 +2,8 @@
 
 ROS 2 Humble was written for Ubuntu 22.04: Python 3.10, CMake 3.22, GCC 11 and
 Eigen 3.4, frozen in 2022. Arch is a rolling release and is years ahead of that.
-At the time of this release, Arch has Python 3.14, CMake 4, GCC 16 and Eigen 5.
+At the time of this release, Arch has Python 3.14, CMake 4, GCC 16, Eigen 5
+and assimp 6.
 Almost every fix below has the same cause: code that assumes the 2022 versions
 running on the current ones.
 
@@ -33,6 +34,7 @@ The starting point is the AUR `ros2-humble` recipe at commit `203d02b6e3f2`
 | 15 | `#include <eigen3/Eigen/...>` mixes Eigen 3.4 and 5 | Drop the `eigen3/` prefix | `PKGBUILD` (`prepare()`) |
 | 16 | MoveIt users fail: `liboctomath.a` "does not exist" | Keep static libraries | `PKGBUILD` (`options`), `build.sh check` |
 | 17 | Mitsubishi driver: `io_service` / `resolver::query` removed in Boost 1.87 | Boost 1.86 headers for that package only | `PKGBUILD`, `build.sh check` |
+| 18 | RViz and MoveIt refuse some meshes: "Not enough data for accessor" | Build against and ship assimp 5.2.2 | `PKGBUILD`, `build.sh check` |
 
 ---
 
@@ -506,6 +508,135 @@ and `resolver.resolve(protocol, host, port)` instead of building a `query`.
 That compiles with Boost 1.74 and 1.92 alike, and would make this workaround
 unnecessary.
 
+## 18. RViz and MoveIt refuse some meshes: "Not enough data for accessor"
+
+**Error** (in RViz, for a `Marker` or a robot model with a `.dae` mesh; seen
+with the course's take-home 10 battery mesh):
+
+```
+Could not load resource [package://battery_reg/meshes/9V_battery.dae]: Not enough data for accessor
+```
+
+MoveIt (`geometric_shapes`) prints `Assimp reports no scene in <file>` for the
+same file and returns no mesh for it.
+
+**Cause:** RViz (`rviz_rendering`) and MoveIt (`geometric_shapes`) load
+meshes with assimp. Ubuntu 22.04 ships assimp 5.2.2; Arch ships assimp 6.
+assimp 5.4.0 added a check to its COLLADA reader that rejects an `<accessor>`
+whose `count` asks for more data than its array holds. Some exporters write the
+number of floats there instead of the number of vertices (three times too
+many). assimp 5.2.2 reads the data that is there and loads the file; 5.4 and
+later refuse it. The file is wrong, but it works on the grader's machine, so it
+has to work here too.
+
+Humble's `rviz_assimp_vendor` can't fix this: it uses the system assimp
+whenever that is 4.1 or newer, and the copy it builds otherwise is assimp
+4.1.0, from 2017.
+
+**Fix:** the package builds **assimp 5.2.2** and ships it in
+`/opt/ros/humble`, the same way as Eigen 3.4.0 (#6):
+
+- The source is the upstream release. Ubuntu's `libassimp5` 5.2.2~ds0 is the
+  same code (compared file by file): Ubuntu's tarball only leaves out the
+  bundled zlib, minizip, utf8cpp and stb, which it takes from its own packages.
+  The download is checked against the sha256 in the PKGBUILD; its sha512 also
+  matches the one Arch's own `assimp` 5.2.2 package recorded in March 2022.
+- `build()` builds it before ROS, with the options Ubuntu uses (a shared
+  library on the system zlib; no tools, tests, samples or docs), installs it
+  into a staging folder, and puts that folder on `CMAKE_PREFIX_PATH` next to
+  Eigen's. `rviz_assimp_vendor`, `rviz_rendering` and `geometric_shapes` then
+  find 5.2.2 before Arch's assimp in `/usr`. Three flags: `-w`, because assimp
+  compiles itself with `-Werror` and GCC 16 warns about its 2022 code
+  (`rviz_assimp_vendor` uses `-w` too when it builds assimp);
+  `ASSIMP_BUILD_MINIZIP`, so it always uses its own copy of minizip (see
+  below); and `ASSIMP_IGNORE_GIT_HASH`, so assimp doesn't record this
+  repository's commit as its own revision.
+- `build()` also puts the staging folder's `lib` on `LD_LIBRARY_PATH` (see
+  "MoveIt's programs don't link" below).
+- `package()` copies it into `/opt/ros/humble` (`lib/libassimp.so.5.2.0`,
+  `include/assimp`, `lib/cmake/assimp-5.2`, `lib/pkgconfig/assimp.pc`),
+  rewrites the staging path in its text files, and warns if any installed file
+  still refers to the system assimp. Its license and those of the libraries
+  bundled into it are in `/usr/share/licenses/ros2-humble-arch`.
+- Arch's `assimp` is no longer a dependency. It can stay installed: its
+  library is `libassimp.so.6`, a different file from ROS's `libassimp.so.5`.
+
+How it reaches your code: with ROS sourced, RViz and MoveIt load
+`libassimp.so.5` from `/opt/ros/humble/lib`, and in your workspaces
+`find_package(assimp)` finds `/opt/ros/humble/lib/cmake/assimp-5.2` before
+`/usr`, as Eigen 3.4.0 is found (#6). rviz_rendering's CMake files call it for
+every package built against RViz, so RViz plugins you build get 5.2.2 too.
+`./build.sh check` checks all three. After installing, delete `build/` and
+`install/` once in workspaces built before, because CMake caches where it found
+assimp.
+
+Differences from Ubuntu's build that don't matter for ROS: Ubuntu also links
+Draco (for compressed glTF files; ROS meshes are STL, DAE or OBJ), and limits
+the symbols the library exports with a linker version script.
+
+**minizip:** Ubuntu links its own minizip package; this build always uses the
+copy of minizip inside assimp, so the result doesn't depend on what else is
+installed. Without `ASSIMP_BUILD_MINIZIP`, assimp uses Arch's `minizip`
+whenever it is installed, and the build fails:
+
+```
+code/Common/ZipArchiveIOSystem.cpp:57:14: fatal error: unzip.h: No such file or directory
+```
+
+Arch's `minizip` (1.3.2) installs its headers in `/usr/include/minizip`, but its
+`minizip.pc` only says `-I/usr/include`. assimp reads zipped formats (`.zae`,
+`.3mf`, `.pk3`) with this code, and also opens every `.dae` with it to check
+whether it is a zipped `.zae`. assimp's copy is an older, slightly modified
+version of the same zlib minizip code. If a build failed with this error,
+delete `src/assimp-5.2.2` before building again: CMake caches the minizip it
+found there.
+
+**MoveIt's programs don't link:** without the `LD_LIBRARY_PATH` line in
+`build()`, `moveit_ros_planning` fails:
+
+```
+/usr/bin/ld: warning: libassimp.so.5, needed by .../libgeometric_shapes.so.2.3.4, not found (try using -rpath or -rpath-link)
+/usr/bin/ld: .../libgeometric_shapes.so.2.3.4: undefined reference to `Assimp::Importer::Importer()'
+```
+
+`geometric_shapes` links assimp privately, so MoveIt's link commands don't name
+assimp, and the linker has to find `libassimp.so.5` by itself. It looks in
+`LD_LIBRARY_PATH` and the system folders, not in the staging folder. Arch's
+`libassimp.so.6` and Ubuntu's `libassimp.so.5` are in system folders, so this
+never comes up there. After installing, the library is in `/opt/ros/humble/lib`,
+which ROS's setup puts on `LD_LIBRARY_PATH`, so packages in your workspaces that
+use MoveIt link normally. If a build failed with this error, `./build.sh
+package` continues where it stopped; nothing needs deleting.
+
+**Rebuilding a kept `src/` from 2026.02.20-5:** delete the build folder of
+every package that looked for assimp, so CMake looks again, then build:
+
+```sh
+grep -l assimp src/build/*/CMakeCache.txt
+```
+
+delete the folder of each file it lists (`rm -rf src/build/<package>`), then
+`./build.sh package`. Only those packages compile again.
+
+Tested in an up-to-date Arch container (GCC 16.2, CMake 4.4, Arch's assimp
+6.0.5 installed), building ROS up to `rviz_rendering`. assimp 5.2.2 builds with
+the PKGBUILD's flags, with and without Arch's `minizip` installed. A build
+tree from 2026.02.20-5, whose `librviz_rendering.so` loaded Arch's
+`libassimp.so.6`, was rebuilt with the steps above: only `rviz_assimp_vendor`
+and `rviz_rendering` compiled again, and `librviz_rendering.so` then loads
+`/opt/ros/humble/lib/libassimp.so.5`.
+`./build.sh check` passes on the new package and reports both problems on the
+old one. With ROS sourced, a workspace package built against `rviz_rendering`
+and a project using `geometric_shapes`' assimp lookup both get 5.2.2; without
+ROS, the same project gets Arch's assimp 6. A COLLADA file with the battery
+mesh's defect, loaded with the post-processing flags RViz and MoveIt use, fails
+with `Not enough data for accessor` on assimp 6.0.5 and loads on the packaged
+5.2.2. A library that links the staged assimp privately and is installed
+without a run path, as colcon installs `geometric_shapes`, reproduces MoveIt's
+link error for a program linked against it. With the `LD_LIBRARY_PATH` line,
+the program links and loads a mesh. It also links with the library where the
+package installs it and only ROS's `LD_LIBRARY_PATH`, as in a workspace.
+
 ---
 
 ## Other changes from the AUR recipe
@@ -550,8 +681,9 @@ These aren't build fixes, but they differ from AUR `ros2-humble`:
 
 - **Licenses:** the `license` field names the four main licenses (Boost's
   BSL-1.0 for the Boost 1.86 headers, #17). Individual
-  packages carry their own, e.g. LGPL (orocos KDL) and EPL (Cyclone DDS); all
-  texts are in `/usr/share/licenses/ros2-humble-arch`.
+  packages carry their own, e.g. LGPL (orocos KDL), EPL (Cyclone DDS), and MIT
+  for some libraries bundled into assimp (#18); all texts are in
+  `/usr/share/licenses/ros2-humble-arch`.
 - **Not included:** the MoveIt packages in #12, Gazebo, and anything else not in
   `ros2.repos` or `extra.repos`. To add a repository, see "Adding a package"
   in the README.

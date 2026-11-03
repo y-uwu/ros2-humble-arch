@@ -5,6 +5,7 @@
 /ros2/
 /eigen-*.tar.gz
 /boost_*.tar.bz2
+/assimp-*.tar.gz
 *.pkg.tar*
 *.log
 

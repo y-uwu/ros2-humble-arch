@@ -6,8 +6,8 @@
 # repositories in extra.repos: MoveIt 2, ros2_control, ros2_controllers, xacro,
 # joint_state_publisher, teleop (joy, teleop_twist_joy, teleop_twist_keyboard)
 # and their dependencies. Everything is built against
-# Eigen 3.4.0, the version Ubuntu 22.04 ships, and installed with it into
-# /opt/ros/humble.
+# Eigen 3.4.0 and assimp 5.2.2, the versions Ubuntu 22.04 ships, and installed
+# with them into /opt/ros/humble.
 #
 # Derived from the AUR ros2-humble recipe at commit 203d02b6e3f2 (2026.02.20).
 # Every change from that recipe is listed in PATCHES.md. Its credits:
@@ -28,11 +28,12 @@
 
 pkgname=ros2-humble-arch
 pkgver=2026.02.20
-pkgrel=5
+pkgrel=6
 _eigen_ver=3.4.0
+_assimp_ver=5.2.2
 _boost_ver=1.86.0
 _boost_dir=boost_${_boost_ver//./_}
-pkgdesc="ROS 2 Humble with MoveIt 2, ros2_control and xacro, built against Eigen 3.4.0 to match Ubuntu 22.04"
+pkgdesc="ROS 2 Humble with MoveIt 2, ros2_control and xacro, built against Eigen 3.4.0 and assimp 5.2.2 to match Ubuntu 22.04"
 url="https://docs.ros.org/en/humble/"
 arch=('x86_64')
 # Main licenses only; each repository's license text is in /usr/share/licenses/ros2-humble-arch.
@@ -43,7 +44,7 @@ depends=(
     'python-psutil'    # ros2 doctor
     'qt6-base'
     'nvidia-cg-toolkit'
-    'assimp'
+    'zlib'             # for the bundled assimp 5.2.2 (PATCHES.md #18)
     'gmock'
     # for the repositories in extra.repos (MoveIt, ros2_control, ...)
     'boost'            # headers too: packages built against MoveIt need them
@@ -74,11 +75,13 @@ source=(
     "eigen-${_eigen_ver}.tar.gz::https://gitlab.com/libeigen/eigen/-/archive/${_eigen_ver}/eigen-${_eigen_ver}.tar.gz"
     'extra.repos'
     "https://archives.boost.io/release/${_boost_ver}/source/${_boost_dir}.tar.bz2"
+    "assimp-${_assimp_ver}.tar.gz::https://github.com/assimp/assimp/archive/v${_assimp_ver}.tar.gz"
 )
 sha256sums=('69c4e09effda8125d1a4ce3edaafc3a40b00fb7a2245bc0586d30c81aa701d5f'
             '8586084f71f9bde545ee7fa6d00288b264a2b7ac3607b974e54d13e7162c1c72'
             '6de645984273de591ff97a98e4a3bee8c66be281817034ddec594a499741ef43'
-            '1bed88e40401b2cb7a1f76d4bab499e352fa4d0c5f31c0dbae64e24d34d7513b')
+            '1bed88e40401b2cb7a1f76d4bab499e352fa4d0c5f31c0dbae64e24d34d7513b'
+            'ad76c5d86c380af65a9d9f64e8fc57af692ffd80a90f613dfc6bd945d0b80bb4')
 # Only a small part of Boost is used (below), so the archive isn't unpacked whole.
 noextract=("${_boost_dir}.tar.bz2")
 install=ros2-humble-arch.install
@@ -95,6 +98,12 @@ _ros_root=/opt/ros/humble
 # Eigen 3.4.0 is installed here during the build. It sits inside the Eigen source
 # folder, which carries a COLCON_IGNORE so colcon never treats Eigen as a ROS package.
 _eigen_stage=eigen-${_eigen_ver}/stage
+
+# assimp 5.2.2 (PATCHES.md #18), the mesh loader RViz and MoveIt use. Arch's
+# newer assimp rejects meshes that Ubuntu 22.04's 5.2.2 loads. Like Eigen, it is
+# installed into a staging folder during the build (with a COLCON_IGNORE in its
+# source folder) and shipped in /opt/ros/humble.
+_assimp_stage=assimp-${_assimp_ver}/stage
 
 # Boost 1.86 headers for course code written against Boost.Asio APIs that Boost
 # 1.87 removed (PATCHES.md #17). Installed outside CMake's search paths, in
@@ -145,7 +154,7 @@ prepare() {
         exit 1
     fi
 
-    touch "$srcdir/eigen-${_eigen_ver}/COLCON_IGNORE"
+    touch "$srcdir/eigen-${_eigen_ver}/COLCON_IGNORE" "$srcdir/assimp-${_assimp_ver}/COLCON_IGNORE"
 
     # Clone the repos
     mkdir -p "$srcdir/ros2/src"
@@ -276,7 +285,38 @@ build() {
         -DEIGEN_BUILD_DOC=OFF \
         -DEIGEN_BUILD_PKGCONFIG=OFF
     cmake --install "eigen-${_eigen_ver}/build"
-    export CMAKE_PREFIX_PATH="$srcdir/$_eigen_stage"
+
+    # assimp 5.2.2 (PATCHES.md #18) with the options Ubuntu builds it with: a shared
+    # library using the system zlib, no tools, tests, samples or docs. assimp
+    # compiles itself with -Werror, and GCC 16 warns about its 2022 code, so -w
+    # turns warnings off, as rviz_assimp_vendor does when it builds assimp itself.
+    # ASSIMP_BUILD_MINIZIP: use assimp's own copy of minizip. Otherwise assimp uses
+    # Arch's minizip whenever it is installed, and fails with "unzip.h: No such
+    # file or directory": Arch's minizip.pc doesn't name /usr/include/minizip.
+    # ASSIMP_IGNORE_GIT_HASH: otherwise assimp records the commit of this
+    # repository (the nearest .git folder) as its own revision.
+    cmake -B "assimp-${_assimp_ver}/build" -S "assimp-${_assimp_ver}" -Wno-dev \
+        -DCMAKE_BUILD_TYPE=None \
+        -DCMAKE_INSTALL_PREFIX="$srcdir/$_assimp_stage" \
+        -DCMAKE_C_FLAGS="$CFLAGS -w" \
+        -DCMAKE_CXX_FLAGS="$CXXFLAGS -w" \
+        -DASSIMP_BUILD_ZLIB=OFF \
+        -DASSIMP_BUILD_ASSIMP_TOOLS=OFF \
+        -DASSIMP_BUILD_TESTS=OFF \
+        -DASSIMP_BUILD_SAMPLES=OFF \
+        -DASSIMP_BUILD_DOCS=OFF \
+        -DASSIMP_BUILD_MINIZIP=ON \
+        -DASSIMP_IGNORE_GIT_HASH=ON
+    cmake --build "assimp-${_assimp_ver}/build"
+    cmake --install "assimp-${_assimp_ver}/build"
+
+    # Both staging folders come first on CMAKE_PREFIX_PATH, so every find_package(Eigen3)
+    # and find_package(assimp) in the ROS build finds them before Arch's versions in /usr.
+    export CMAKE_PREFIX_PATH="$srcdir/$_eigen_stage:$srcdir/$_assimp_stage"
+    # geometric_shapes links assimp privately, so when MoveIt links a program
+    # against it, the linker has to find libassimp.so.5 by itself, and it looks in
+    # LD_LIBRARY_PATH. After installing, ROS's setup puts /opt/ros/humble/lib there.
+    export LD_LIBRARY_PATH="$srcdir/$_assimp_stage/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
     # Build
     ## To resolve the io_service removal in Asio 1.33.0, build FastRTPS against third-party Asio.
@@ -301,32 +341,37 @@ build() {
 }
 
 package() {
-    local root=$pkgdir$_ros_root stage=$srcdir/$_eigen_stage f
+    local root=$pkgdir$_ros_root stage=$srcdir/$_eigen_stage astage=$srcdir/$_assimp_stage f
     mkdir -p "$root"
     cp -r "$srcdir"/install/* "$root"/
-    cp -a "$stage"/. "$root"/
+    cp -a "$stage"/. "$astage"/. "$root"/
     mkdir -p "$pkgdir$_boost_root"
     cp -a "$srcdir/$_boost_stage/include" "$pkgdir$_boost_root/"
     _course_settings_install
 
-    # Installed text files can contain two build-time paths: the Eigen staging
-    # folder (packages that record Eigen's include path in their CMake or
-    # pkg-config files) and colcon's install folder (the plain-sh setup scripts).
-    # Point both at /opt/ros/humble.
+    # Installed text files can contain three build-time paths: the Eigen and assimp
+    # staging folders (packages that record Eigen's include path in their CMake or
+    # pkg-config files, and assimp's own pkg-config file) and colcon's install
+    # folder (the plain-sh setup scripts). Point them all at /opt/ros/humble.
     while IFS= read -r -d '' f; do
         sed -i -e "s|${stage//./\\.}|${_ros_root}|g" \
+               -e "s|${astage//./\\.}|${_ros_root}|g" \
                -e "s|${srcdir//./\\.}/install|${_ros_root}|g" "$f"
         echo "  build path updated: ${f#"$pkgdir"}"
-    done < <(grep -rlIZF -e "$stage" -e "$srcdir/install" "$pkgdir")
+    done < <(grep -rlIZF -e "$stage" -e "$astage" -e "$srcdir/install" "$pkgdir")
     # Binaries can't be edited safely. The -ffile-prefix-map flag in build() should
     # leave none; anything listed here is at most a wrong path in an error message.
-    if grep -rlF -- "$stage" "$pkgdir"; then
-        printf 'WARNING: the binary files above still mention the Eigen staging folder.\n' >&2
+    if grep -rlF -e "$stage" -e "$astage" "$pkgdir"; then
+        printf 'WARNING: the binary files above still mention a staging folder.\n' >&2
     fi
 
     # Anything that found the system Eigen 5 instead would hand both Eigens to your workspaces.
     if grep -rlIF -- /usr/include/eigen3 "$pkgdir"; then
         printf 'WARNING: the files above mention the system Eigen in /usr/include/eigen3.\n' >&2
+    fi
+    # Likewise for Arch's assimp: RViz and MoveIt would load meshes with it.
+    if grep -rlF -e /usr/include/assimp -e /usr/lib/cmake/assimp -e libassimp.so.6 "$pkgdir"; then
+        printf 'WARNING: the files above use the system assimp instead of assimp %s.\n' "$_assimp_ver" >&2
     fi
 
     # License texts (BSD and similar licenses must ship them): every license file a
@@ -340,6 +385,14 @@ package() {
                   \( -iname 'licen[cs]e*' -o -iname '*-licen[cs]e*' -o -iname 'copying*' \) -print0)
     for lic in "$srcdir/eigen-${_eigen_ver}"/COPYING.*; do
         install -Dm644 "$lic" "$licdir/eigen-${lic##*/}"
+    done
+    # assimp, and the bundled libraries compiled into it that ship a license file
+    # (zlib, draco and gtest are not built).
+    local adir=$srcdir/assimp-${_assimp_ver}
+    install -Dm644 "$adir/LICENSE" "$licdir/assimp-LICENSE"
+    for lic in "$adir"/contrib/{clipper/License.txt,openddlparser/LICENSE,poly2tri/LICENSE,rapidjson/license.txt,zip/UNLICENSE}; do
+        rel=${lic#"$adir/"}
+        install -Dm644 "$lic" "$licdir/assimp-${rel//\//_}"
     done
     install -Dm644 "$srcdir/$_boost_stage/LICENSE_1_0.txt" "$licdir/boost-LICENSE_1_0.txt"
 }

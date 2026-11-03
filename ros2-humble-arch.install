@@ -5,9 +5,9 @@ post_install() {
       source /opt/ros/humble/setup.zsh     (zsh)
       source /opt/ros/humble/setup.bash    (bash)
     or add that line to ~/.zshrc / ~/.bashrc.
-==> This package ships Eigen 3.4.0 inside /opt/ros/humble. Delete build/ and
-    install/ once in any colcon workspace built before it, because CMake caches
-    where it found Eigen.
+==> This package ships Eigen 3.4.0 and assimp 5.2.2 inside /opt/ros/humble.
+    Delete build/ and install/ once in any colcon workspace built before it,
+    because CMake caches where it found them.
 MSG
 }
 
@@ -18,6 +18,12 @@ post_upgrade() {
         echo "==> The colcon settings link from the previous version is no longer used, and"
         echo "    colcon reports it missing on every build. Remove it as your normal user:"
         echo "      rm -f ~/.colcon/metadata/ros2-humble-arch.meta"
+    fi
+    # 2026.02.20-6 ships assimp 5.2.2 (PATCHES.md #18).
+    if (( $(vercmp "$2" 2026.02.20-6) < 0 )); then
+        echo "==> RViz and MoveIt now load meshes with the assimp 5.2.2 in /opt/ros/humble,"
+        echo "    as on Ubuntu 22.04. ROS no longer uses Arch's assimp package;"
+        echo "    'pacman -Qdt' lists it if nothing else needs it."
     fi
 }
 

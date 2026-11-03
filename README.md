@@ -18,14 +18,17 @@ from source with the fixes current Arch needs. It contains:
   is `sudo apt install ros-humble-joy-linux` there.
 
 Everything is pinned to the versions Humble released for Ubuntu 22.04
-(see [`extra.repos`](extra.repos)) and built against **Eigen 3.4.0**, the
-version Ubuntu 22.04 ships, which installs alongside ROS in `/opt/ros/humble`.
+(see [`extra.repos`](extra.repos)) and built against **Eigen 3.4.0** and
+**assimp 5.2.2**, the versions Ubuntu 22.04 ships, which install alongside ROS
+in `/opt/ros/humble`.
 
 It was made for a course that is taught and graded on Ubuntu 22.04. The goal is
 that a package that builds on this setup builds unchanged on the grader's
 machine. Eigen 3.4.0 is part of that: course starter code that uses
 `${EIGEN3_INCLUDE_DIRS}` fails on Arch's Eigen 5 (see
-[PATCHES.md #6](PATCHES.md#6-eigen-5-dropped-eigen3_include_dirs)).
+[PATCHES.md #6](PATCHES.md#6-eigen-5-dropped-eigen3_include_dirs)). So is
+assimp 5.2.2: RViz on Arch's assimp 6 refuses meshes that load on Ubuntu (see
+[PATCHES.md #18](PATCHES.md#18-rviz-and-moveit-refuse-some-meshes-not-enough-data-for-accessor)).
 
 ## Before you start
 
@@ -131,7 +134,7 @@ ros2 doctor
 Then:
 
 - **Existing colcon workspaces:** delete `build/` and `install/` once and
-  rebuild. CMake caches where it found Eigen.
+  rebuild. CMake caches where it found Eigen and assimp.
   `grep Eigen3_DIR build/<package>/CMakeCache.txt` should then show
   `/opt/ros/humble/share/eigen3/cmake`.
 - **rviz2 on Wayland:** add `export QT_QPA_PLATFORM=xcb` to your shell config.
