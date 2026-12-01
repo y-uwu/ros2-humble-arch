@@ -6,6 +6,7 @@
 /eigen-*.tar.gz
 /boost_*.tar.bz2
 /assimp-*.tar.gz
+/opencv*.tar.gz
 *.pkg.tar*
 *.log
 

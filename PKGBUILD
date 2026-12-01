@@ -4,10 +4,11 @@
 # everything in ROS 2's ros2.repos release manifest (what the AUR ros2-humble
 # builds: rclcpp/rclpy, tf2, rviz2, rqt, launch, rosbag2, ...) plus the
 # repositories in extra.repos: MoveIt 2, ros2_control, ros2_controllers, xacro,
-# joint_state_publisher, teleop (joy, teleop_twist_joy, teleop_twist_keyboard)
-# and their dependencies. Everything is built against
-# Eigen 3.4.0 and assimp 5.2.2, the versions Ubuntu 22.04 ships, and installed
-# with them into /opt/ros/humble.
+# joint_state_publisher, teleop (joy, teleop_twist_joy, teleop_twist_keyboard),
+# cameras (usb_cam, image_pipeline with camera_calibration, cv_bridge,
+# image_transport_plugins, rqt_image_view) and their dependencies. Everything is
+# built against Eigen 3.4.0, assimp 5.2.2 and OpenCV 4.5.4, the versions Ubuntu
+# 22.04 ships, and installed with them into /opt/ros/humble.
 #
 # Derived from the AUR ros2-humble recipe at commit 203d02b6e3f2 (2026.02.20).
 # Every change from that recipe is listed in PATCHES.md. Its credits:
@@ -28,12 +29,13 @@
 
 pkgname=ros2-humble-arch
 pkgver=2026.02.20
-pkgrel=6
+pkgrel=7
 _eigen_ver=3.4.0
 _assimp_ver=5.2.2
+_opencv_ver=4.5.4
 _boost_ver=1.86.0
 _boost_dir=boost_${_boost_ver//./_}
-pkgdesc="ROS 2 Humble with MoveIt 2, ros2_control and xacro, built against Eigen 3.4.0 and assimp 5.2.2 to match Ubuntu 22.04"
+pkgdesc="ROS 2 Humble with MoveIt 2, ros2_control, xacro and camera packages, built against Eigen 3.4.0, assimp 5.2.2 and OpenCV 4.5.4 to match Ubuntu 22.04"
 url="https://docs.ros.org/en/humble/"
 arch=('x86_64')
 # Main licenses only; each repository's license text is in /usr/share/licenses/ros2-humble-arch.
@@ -45,6 +47,16 @@ depends=(
     'qt6-base'
     'nvidia-cg-toolkit'
     'zlib'             # for the bundled assimp 5.2.2 (PATCHES.md #18)
+    'openssl-3'        # Fast-DDS, Cyclone DDS, warehouse_ros (PATCHES.md #22)
+    # for the bundled OpenCV 4.5.4 (PATCHES.md #19): image formats and GTK 3
+    # windows as on Ubuntu, and FFmpeg 4.4, which usb_cam also uses (#20)
+    'ffmpeg4.4'
+    'gtk3'
+    'libjpeg-turbo'
+    'libpng'
+    'libtiff'
+    'libwebp'
+    'openjpeg2'
     'gmock'
     # for the repositories in extra.repos (MoveIt, ros2_control, ...)
     'boost'            # headers too: packages built against MoveIt need them
@@ -52,21 +64,26 @@ depends=(
     'elfutils'         # libdw, for backward_ros
     'fmt'
     'libcap'           # realtime_tools
+    'libogg'           # theora_image_transport
+    'libtheora'        # theora_image_transport
     'python-graphviz'  # ros2 control view_controller_chains
     'python-jinja'     # generate_parameter_library
     'python-lxml'
     'python-rospkg'    # AUR (built in build.sh's deps stage); rqt_joint_trajectory_controller
+    'python-semver'    # camera_calibration
     'python-typeguard' # generate_parameter_library
     'python-yaml'
     'qhull'
     'sdl2'             # joy (game controllers); provided by Arch's sdl2-compat
     'tl-expected'
+    'v4l-utils'        # usb_cam; also v4l2-ctl, which lists cameras and their formats
 )
 optdepends=(
     'python-matplotlib: rqt_plot'
     'python-pyqtgraph: rqt_plot'
 )
-makedepends=('cmake' 'git')
+# pyqt-builder: sip-build generates qt_gui_cpp's Python bindings with it (PATCHES.md #21)
+makedepends=('cmake' 'git' 'pyqt-builder')
 provides=("ros2-humble=${pkgver}" 'ros2-humble-base')
 conflicts=('ros2-humble' 'ros2-humble-base' 'ros2-humble-debug'
            'ros2-humble-core' 'ros2-humble-extras' 'ros2-humble-eigen3')  # earlier versions of this repository
@@ -76,12 +93,18 @@ source=(
     'extra.repos'
     "https://archives.boost.io/release/${_boost_ver}/source/${_boost_dir}.tar.bz2"
     "assimp-${_assimp_ver}.tar.gz::https://github.com/assimp/assimp/archive/v${_assimp_ver}.tar.gz"
+    "opencv-${_opencv_ver}.tar.gz::https://github.com/opencv/opencv/archive/${_opencv_ver}.tar.gz"
+    "opencv_contrib-${_opencv_ver}.tar.gz::https://github.com/opencv/opencv_contrib/archive/${_opencv_ver}.tar.gz"
+    'python_qt_binding-sip6.patch'
 )
 sha256sums=('69c4e09effda8125d1a4ce3edaafc3a40b00fb7a2245bc0586d30c81aa701d5f'
             '8586084f71f9bde545ee7fa6d00288b264a2b7ac3607b974e54d13e7162c1c72'
-            '6de645984273de591ff97a98e4a3bee8c66be281817034ddec594a499741ef43'
+            '6e45217afdd35ecddff313c82396be5702f679b4a276b87cbc7cf969ebf09052'
             '1bed88e40401b2cb7a1f76d4bab499e352fa4d0c5f31c0dbae64e24d34d7513b'
-            'ad76c5d86c380af65a9d9f64e8fc57af692ffd80a90f613dfc6bd945d0b80bb4')
+            'ad76c5d86c380af65a9d9f64e8fc57af692ffd80a90f613dfc6bd945d0b80bb4'
+            'c20bb83dd790fc69df9f105477e24267706715a9d3c705ca1e7f613c7b3bad3d'
+            'ad74b440b4539619dc9b587995a16b691246023d45e34097c73e259f72de9f81'
+            '4b24c9ec530d9f9ef7273b9acac13871b81278726fa17a88eca8e8df0797996c')
 # Only a small part of Boost is used (below), so the archive isn't unpacked whole.
 noextract=("${_boost_dir}.tar.bz2")
 install=ros2-humble-arch.install
@@ -105,6 +128,21 @@ _eigen_stage=eigen-${_eigen_ver}/stage
 # source folder) and shipped in /opt/ros/humble.
 _assimp_stage=assimp-${_assimp_ver}/stage
 
+# OpenCV 4.5.4 (PATCHES.md #19), for cv_bridge, image_geometry and the camera
+# packages, which don't build against Arch's OpenCV 5. Unlike Eigen and assimp
+# it is configured for /opt/ros/humble and installed into the staging folder
+# with DESTDIR, because OpenCV compiles its install folder into its libraries
+# (where cv::samples::findFile looks for its data files). The build uses
+# $_opencv_stage$_ros_root.
+_opencv_stage=opencv-${_opencv_ver}/stage
+# The OpenCV modules built: the main ones except gapi (which downloads a library
+# while it configures and which nothing here uses), plus ArUco markers from
+# opencv_contrib. python3 is cv2.
+_opencv_modules=(
+    core imgproc imgcodecs videoio highgui calib3d features2d flann dnn objdetect
+    photo video ml stitching aruco python3
+)
+
 # Boost 1.86 headers for course code written against Boost.Asio APIs that Boost
 # 1.87 removed (PATCHES.md #17). Installed outside CMake's search paths, in
 # /opt/ros/humble/opt/boost_1_86, and used only by the projects that
@@ -121,7 +159,6 @@ _boost_subset=(
 )
 
 # Not built:
-#  - qt_gui_cpp, rqt_gui_cpp: as in the AUR recipe (C++ rqt plugins)
 #  - rosidl_typesupport_introspection_tests: PATCHES.md #7
 #  - the parts of the MoveIt repository the course stack does not use, which are
 #    also the ones that do not build on current Arch (PATCHES.md #12)
@@ -131,7 +168,7 @@ _boost_subset=(
 #    spacenav and wiimote need libspnav and cwiid; joy_linux needs only
 #    diagnostic_updater
 _ignore=(
-    qt_gui_cpp rqt_gui_cpp rosidl_typesupport_introspection_tests
+    rosidl_typesupport_introspection_tests
     moveit moveit_ros moveit_runtime moveit_plugins
     moveit_ros_perception moveit_ros_benchmarks moveit_ros_control_interface
     moveit_py moveit_hybrid_planning moveit_chomp_optimizer_adapter
@@ -154,7 +191,8 @@ prepare() {
         exit 1
     fi
 
-    touch "$srcdir/eigen-${_eigen_ver}/COLCON_IGNORE" "$srcdir/assimp-${_assimp_ver}/COLCON_IGNORE"
+    touch "$srcdir/eigen-${_eigen_ver}/COLCON_IGNORE" "$srcdir/assimp-${_assimp_ver}/COLCON_IGNORE" \
+          "$srcdir/opencv-${_opencv_ver}/COLCON_IGNORE" "$srcdir/opencv_contrib-${_opencv_ver}/COLCON_IGNORE"
 
     # Clone the repos
     mkdir -p "$srcdir/ros2/src"
@@ -166,6 +204,22 @@ prepare() {
 
     # pybind11_vendor: Use jazzy branch to make compatible with Python 3.11 and later.
     git -C "$srcdir/ros2/src/ros2/pybind11_vendor" checkout 3.1.3
+
+    # (PATCHES.md #21) python_qt_binding builds the Python bindings of qt_gui_cpp,
+    # which C++ rqt plugins like rqt_image_view need, with SIP 4, which Arch no
+    # longer has. The patch makes it use sip-build (SIP 6), as upstream does now.
+    # Applied once, so a resumed build doesn't see a changed file and reconfigure.
+    local pqb=$srcdir/ros2/src/ros-visualization/python_qt_binding
+    if ! grep -q sipbuild "$pqb/cmake/sip_helper.cmake"; then
+        patch -d "$pqb" -Np1 < "$srcdir/python_qt_binding-sip6.patch"
+    fi
+
+    # (PATCHES.md #23) camera_calibration's SAVE button calls ndarray.tostring(),
+    # which NumPy 2.3 removed; tobytes() returns the same bytes. Edited once, as above.
+    local cal=$srcdir/ros2/src/extra/image_pipeline/camera_calibration/src/camera_calibration/calibrator.py
+    if grep -q '\.tostring()' "$cal"; then
+        sed -i 's/\.tostring()/.tobytes()/g' "$cal"
+    fi
 
     # octomap (PATCHES.md #9): its top-level CMakeLists.txt builds the whole
     # repository as one project, which hides the octomap package from colcon.
@@ -318,9 +372,85 @@ build() {
     # LD_LIBRARY_PATH. After installing, ROS's setup puts /opt/ros/humble/lib there.
     export LD_LIBRARY_PATH="$srcdir/$_assimp_stage/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
+    # FFmpeg 4.4 (PATCHES.md #20), the series Ubuntu 22.04 ships, for OpenCV's video
+    # input and for usb_cam, which doesn't compile against Arch's current FFmpeg.
+    # Arch's ffmpeg4.4 package keeps its headers and pkg-config files apart, so
+    # pointing pkg-config there changes only where libav*/libsw* are found.
+    export PKG_CONFIG_PATH=/usr/lib/ffmpeg4.4/pkgconfig
+
+    # OpenCV 4.5.4 (PATCHES.md #19) with Ubuntu's options where they matter here:
+    # GTK 3 windows, FFmpeg, Eigen (the 3.4.0 above, which is why it is built after
+    # Eigen), the system image libraries, OpenCL, no run paths, and cv2 as one
+    # module file. dnn reads model files with OpenCV's own copy of protobuf (3.5.1),
+    # because Arch's protobuf is too new for its 2021 generated code. Every other
+    # optional library is switched off by name, so the result doesn't depend on
+    # what else is installed. NumPy 2 has no numpy.distutils, which OpenCV 4.5.4
+    # uses to find NumPy's headers, so it gets their folder directly. OpenCV writes
+    # its compiler flags into its build information (cv::getBuildInformation()),
+    # so it gets them without the Eigen path map above, which names the staging
+    # folder and which it doesn't need: its release build compiles Eigen's
+    # assertions out.
+    local ocv=opencv-${_opencv_ver}
+    cmake -B "$ocv/build" -S "$ocv" -Wno-dev \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_FLAGS="${CFLAGS% -ffile-prefix-map=*}" \
+        -DCMAKE_CXX_FLAGS="${CXXFLAGS% -ffile-prefix-map=*}" \
+        -DCMAKE_INSTALL_PREFIX="$_ros_root" \
+        -DCMAKE_SKIP_RPATH=ON \
+        -DOPENCV_EXTRA_MODULES_PATH="$srcdir/opencv_contrib-${_opencv_ver}/modules" \
+        -DBUILD_LIST="$(IFS=,; printf %s "${_opencv_modules[*]}")" \
+        -DPYTHON3_EXECUTABLE=/usr/bin/python3 \
+        -DPYTHON3_NUMPY_INCLUDE_DIRS="$(python3 -c 'import numpy; print(numpy.get_include())')" \
+        -DOPENCV_SKIP_PYTHON_LOADER=ON \
+        -DOPENCV_GENERATE_PKGCONFIG=ON \
+        -DOPENCV_GENERATE_SETUPVARS=OFF \
+        -DENABLE_PRECOMPILED_HEADERS=OFF \
+        -DBUILD_TESTS=OFF -DBUILD_PERF_TESTS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_DOCS=OFF \
+        -DBUILD_JAVA=OFF -DBUILD_opencv_apps=OFF \
+        -DWITH_GTK=ON -DWITH_GTK_2_X=OFF -DWITH_QT=OFF -DWITH_OPENGL=OFF \
+        -DWITH_FFMPEG=ON -DWITH_V4L=ON -DWITH_EIGEN=ON -DWITH_OPENCL=ON \
+        -DWITH_JPEG=ON -DWITH_PNG=ON -DWITH_TIFF=ON -DWITH_WEBP=ON -DWITH_OPENJPEG=ON \
+        -DWITH_JASPER=OFF -DWITH_OPENEXR=OFF -DWITH_GDAL=OFF -DWITH_GDCM=OFF \
+        -DWITH_GSTREAMER=OFF -DWITH_GPHOTO2=OFF -DWITH_1394=OFF -DWITH_VA=OFF -DWITH_VA_INTEL=OFF \
+        -DWITH_CUDA=OFF -DWITH_LAPACK=OFF -DWITH_TBB=OFF -DWITH_VTK=OFF \
+        -DWITH_PROTOBUF=ON -DBUILD_PROTOBUF=ON \
+        -DWITH_IPP=OFF -DWITH_ITT=OFF -DWITH_ADE=OFF -DWITH_QUIRC=OFF
+    cmake --build "$ocv/build"
+    DESTDIR="$srcdir/$_opencv_stage" cmake --install "$ocv/build"
+
+    # OpenCV joins the staging folders, so cv_bridge, image_geometry and the camera
+    # packages find 4.5.4 before Arch's OpenCV 5. Its libraries link each other
+    # privately, like assimp in geometric_shapes, hence LD_LIBRARY_PATH too. Its
+    # assertions compile header paths into the packages that use it; record them
+    # as their final location, as for Eigen above.
+    export CMAKE_PREFIX_PATH="$CMAKE_PREFIX_PATH:$srcdir/$_opencv_stage$_ros_root"
+    export LD_LIBRARY_PATH="$srcdir/$_opencv_stage$_ros_root/lib:$LD_LIBRARY_PATH"
+    CFLAGS+=" -ffile-prefix-map=$srcdir/$_opencv_stage$_ros_root=$_ros_root"
+    CXXFLAGS+=" -ffile-prefix-map=$srcdir/$_opencv_stage$_ros_root=$_ros_root"
+
+    # OpenSSL 3 (PATCHES.md #22), the series Ubuntu 22.04 ships and the one earlier
+    # versions of this package were built with. Fast-DDS doesn't compile against
+    # Arch's OpenSSL 4; Arch keeps OpenSSL 3 in its openssl-3 package. Every package
+    # that looks for OpenSSL with CMake's FindOpenSSL gets it, and in a kept build
+    # tree these settings replace the OpenSSL 4 paths CMake cached.
+    local openssl3=(" -DOPENSSL_INCLUDE_DIR=/usr/include/openssl-3"
+                    " -DOPENSSL_SSL_LIBRARY=/usr/lib/openssl-3/libssl.so"
+                    " -DOPENSSL_CRYPTO_LIBRARY=/usr/lib/openssl-3/libcrypto.so")
+
+    # (PATCHES.md #20) usb_cam asks pkg-config for FFmpeg but doesn't use the folders
+    # it reports, so it would compile against the current FFmpeg in /usr/include.
+    # This file, which CMake reads right after usb_cam's project() call (as in
+    # #17), puts FFmpeg 4.4's folders first. It also silences a warning GCC 16 added
+    # (non-C-compatible typedef names), which usb_cam's -Werror makes an error.
+    cat > "$srcdir/usb_cam-settings.cmake" <<'EOF'
+include_directories(BEFORE SYSTEM /usr/include/ffmpeg4.4)
+link_directories(BEFORE /usr/lib/ffmpeg4.4)
+add_compile_options(-Wno-non-c-typedef-for-linkage)
+EOF
+
     # Build
     ## To resolve the io_service removal in Asio 1.33.0, build FastRTPS against third-party Asio.
-    colcon build --merge-install ${COLCON_EXTRA_ARGS} --packages-up-to fastrtps --cmake-args " -DTHIRDPARTY_Asio=FORCE" " -DBUILD_TESTING=OFF" " -Wno-dev"
+    colcon build --merge-install ${COLCON_EXTRA_ARGS} --packages-up-to fastrtps --cmake-args " -DTHIRDPARTY_Asio=FORCE" " -DBUILD_TESTING=OFF" " -Wno-dev" "${openssl3[@]}"
     ## Libraries Ubuntu ships as system packages, built first and in this order with
     ## the options Ubuntu uses (PATCHES.md #11). The main build below skips them so
     ## its common options never reconfigure them.
@@ -336,32 +466,36 @@ build() {
         --cmake-args " -DBUILD_TESTING=OFF" " -DOMPL_BUILD_TESTS=OFF" " -DOMPL_BUILD_DEMOS=OFF" \
                      " -DOMPL_BUILD_PYBINDINGS=OFF" " -DOMPL_BUILD_PYTESTS=OFF" " -DOMPL_REGISTRATION=OFF" " -Wno-dev"
     ## Build all packages.
-    colcon build --merge-install ${COLCON_EXTRA_ARGS} --cmake-args " -DBUILD_TESTING=OFF" " -Wno-dev" \
+    colcon build --merge-install ${COLCON_EXTRA_ARGS} --cmake-args " -DBUILD_TESTING=OFF" " -Wno-dev" "${openssl3[@]}" \
+        " -DCMAKE_PROJECT_usb_cam_INCLUDE=$srcdir/usb_cam-settings.cmake" \
         --packages-skip libccd octomap fcl ompl --packages-ignore "${_ignore[@]}"
 }
 
 package() {
     local root=$pkgdir$_ros_root stage=$srcdir/$_eigen_stage astage=$srcdir/$_assimp_stage f
+    local ostage=$srcdir/$_opencv_stage$_ros_root
     mkdir -p "$root"
     cp -r "$srcdir"/install/* "$root"/
-    cp -a "$stage"/. "$astage"/. "$root"/
+    cp -a "$stage"/. "$astage"/. "$ostage"/. "$root"/
     mkdir -p "$pkgdir$_boost_root"
     cp -a "$srcdir/$_boost_stage/include" "$pkgdir$_boost_root/"
     _course_settings_install
 
-    # Installed text files can contain three build-time paths: the Eigen and assimp
-    # staging folders (packages that record Eigen's include path in their CMake or
-    # pkg-config files, and assimp's own pkg-config file) and colcon's install
-    # folder (the plain-sh setup scripts). Point them all at /opt/ros/humble.
+    # Installed text files can contain four build-time paths: the Eigen, assimp and
+    # OpenCV staging folders (packages that record where they found Eigen or
+    # OpenCV in their CMake or pkg-config files, and assimp's own pkg-config file)
+    # and colcon's install folder (the plain-sh setup scripts). Point them all at
+    # /opt/ros/humble.
     while IFS= read -r -d '' f; do
         sed -i -e "s|${stage//./\\.}|${_ros_root}|g" \
                -e "s|${astage//./\\.}|${_ros_root}|g" \
+               -e "s|${ostage//./\\.}|${_ros_root}|g" \
                -e "s|${srcdir//./\\.}/install|${_ros_root}|g" "$f"
         echo "  build path updated: ${f#"$pkgdir"}"
-    done < <(grep -rlIZF -e "$stage" -e "$astage" -e "$srcdir/install" "$pkgdir")
+    done < <(grep -rlIZF -e "$stage" -e "$astage" -e "$ostage" -e "$srcdir/install" "$pkgdir")
     # Binaries can't be edited safely. The -ffile-prefix-map flag in build() should
     # leave none; anything listed here is at most a wrong path in an error message.
-    if grep -rlF -e "$stage" -e "$astage" "$pkgdir"; then
+    if grep -rlF -e "$stage" -e "$astage" -e "$ostage" "$pkgdir"; then
         printf 'WARNING: the binary files above still mention a staging folder.\n' >&2
     fi
 
@@ -372,6 +506,10 @@ package() {
     # Likewise for Arch's assimp: RViz and MoveIt would load meshes with it.
     if grep -rlF -e /usr/include/assimp -e /usr/lib/cmake/assimp -e libassimp.so.6 "$pkgdir"; then
         printf 'WARNING: the files above use the system assimp instead of assimp %s.\n' "$_assimp_ver" >&2
+    fi
+    # And for Arch's OpenCV 5, which would give your workspaces two OpenCVs.
+    if grep -rlF -e /usr/include/opencv5 -e /usr/lib/cmake/opencv5 -e libopencv_core.so.500 "$pkgdir"; then
+        printf 'WARNING: the files above use the system OpenCV instead of OpenCV %s.\n' "$_opencv_ver" >&2
     fi
 
     # License texts (BSD and similar licenses must ship them): every license file a
@@ -395,6 +533,13 @@ package() {
         install -Dm644 "$lic" "$licdir/assimp-${rel//\//_}"
     done
     install -Dm644 "$srcdir/$_boost_stage/LICENSE_1_0.txt" "$licdir/boost-LICENSE_1_0.txt"
+    # OpenCV and opencv_contrib, and the code from OpenCV's 3rdparty folder compiled
+    # into it, whose license texts OpenCV installs in share/licenses/opencv4.
+    install -Dm644 "$srcdir/opencv-${_opencv_ver}/LICENSE" "$licdir/opencv-LICENSE"
+    install -Dm644 "$srcdir/opencv_contrib-${_opencv_ver}/LICENSE" "$licdir/opencv_contrib-LICENSE"
+    for lic in "$root"/share/licenses/opencv4/*; do
+        install -Dm644 "$lic" "$licdir/opencv-${lic##*/}"
+    done
 }
 
 # (PATCHES.md #17) Settings some course code needs on Arch, applied with no

@@ -7,7 +7,9 @@
 # RViz MotionPlanning plugin, setup assistant, OMPL/CHOMP/Pilz planners, KDL
 # kinematics), ros2_control and ros2_controllers, xacro, joint_state_publisher,
 # teleop (joy, teleop_twist_joy and teleop_twist_keyboard, which Ubuntu's
-# ros-humble-desktop includes, plus joy_linux), and everything those depend on.
+# ros-humble-desktop includes, plus joy_linux), cameras (usb_cam, image_pipeline
+# with camera_calibration, vision_opencv's cv_bridge and image_geometry,
+# image_transport_plugins, rqt_image_view), and everything those depend on.
 # ompl, fcl and libccd are system libraries on Ubuntu; they are built here so
 # they use the same Eigen 3.4.0 as everything else.
 #
@@ -65,6 +67,14 @@ repositories:
     type: git
     url: https://github.com/PickNikRobotics/graph_msgs.git
     version: 0.2.1
+  extra/image_pipeline:
+    type: git
+    url: https://github.com/ros-perception/image_pipeline.git
+    version: 3.0.9
+  extra/image_transport_plugins:
+    type: git
+    url: https://github.com/ros-perception/image_transport_plugins.git
+    version: 2.5.5
   extra/joint_state_publisher:
     type: git
     url: https://github.com/ros/joint_state_publisher.git
@@ -129,6 +139,10 @@ repositories:
     type: git
     url: https://github.com/ros-controls/ros2_controllers.git
     version: 2.54.1
+  extra/rqt_image_view:
+    type: git
+    url: https://github.com/ros-visualization/rqt_image_view.git
+    version: 1.2.0
   extra/rsl:
     type: git
     url: https://github.com/PickNikRobotics/RSL.git
@@ -157,6 +171,14 @@ repositories:
     type: git
     url: https://github.com/ros/urdf_parser_py.git
     version: 1.2.1
+  extra/usb_cam:
+    type: git
+    url: https://github.com/ros-drivers/usb_cam.git
+    version: 0.8.1
+  extra/vision_opencv:
+    type: git
+    url: https://github.com/ros-perception/vision_opencv.git
+    version: 3.2.1
   extra/warehouse_ros:
     type: git
     url: https://github.com/ros-planning/warehouse_ros.git

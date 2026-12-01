@@ -18,8 +18,11 @@
 #   check   Lists every library or folder that the CMake files in /opt/ros/humble
 #           point to but that isn't installed. Each one would make find_package
 #           fail in your workspaces (PATCHES.md #16). Then checks that sourcing
-#           ROS turns on the settings for course code (PATCHES.md #17), and
-#           that RViz, MoveIt and your workspaces get assimp 5.2.2 (PATCHES.md #18).
+#           ROS turns on the settings for course code (PATCHES.md #17),
+#           that RViz, MoveIt and your workspaces get assimp 5.2.2 (PATCHES.md #18),
+#           that the camera packages, CMake and Python get OpenCV 4.5.4
+#           and usb_cam FFmpeg 4.4 (PATCHES.md #19, #20), and that rqt can load
+#           C++ plugins such as rqt_image_view (PATCHES.md #21).
 #
 # It never edits your shell config or sudoers. sudo asks for your password
 # whenever makepkg installs something.
@@ -232,6 +235,8 @@ PY
         say "note: this shell sets CMAKE_TOOLCHAIN_FILE=$CMAKE_TOOLCHAIN_FILE, so the course-code settings are off here"
     fi
     check_assimp "$root"
+    check_opencv "$root"
+    check_rqt_cpp "$root"
     local link=${COLCON_HOME:-$HOME/.colcon}/metadata/ros2-humble-arch.meta
     if [[ -L $link || -e $link ]]; then
         say "note: $link is from an earlier version and no longer used; colcon reports it missing. Remove it:"
@@ -261,6 +266,45 @@ check_assimp() {
     [[ $found == "$root/lib/cmake/assimp-5.2/assimpConfig.cmake" ]] \
         || die "with ROS sourced, CMake finds assimp at '${found:-nowhere}' instead of $root/lib/cmake/assimp-5.2 (PATCHES.md #18)"
     echo "    assimp: RViz, MoveIt and CMake all use $root/lib/libassimp.so.5 (5.2.2)"
+}
+
+# (PATCHES.md #19, #20) cv_bridge and the camera packages must load the OpenCV 4.5.4
+# in /opt/ros/humble/lib, never Arch's OpenCV 5, and with ROS sourced so must
+# find_package(OpenCV) and Python's `import cv2`. usb_cam decodes MJPEG with
+# FFmpeg 4.4 (libavcodec.so.58).
+check_opencv() {
+    local root=$1 lib out tmp found
+    for lib in "$root/lib/libcv_bridge.so" "$root/lib/libusb_cam.so"; do
+        out=$(env -i HOME="$HOME" PATH=/usr/bin:/bin bash -c ". $root/setup.bash >/dev/null 2>&1; ldd $lib" | grep libopencv_core) \
+            || die "$lib does not link OpenCV (PATCHES.md #19)"
+        [[ $out == *"=> $root/lib/libopencv_core.so.4.5 "* ]] \
+            || die "$lib loads the wrong OpenCV (PATCHES.md #19):$(printf '\n    %s' "$out")"
+    done
+    ldd "$root/lib/libusb_cam.so" | grep -q 'libavcodec\.so\.58 => /' \
+        || die "$root/lib/libusb_cam.so does not load FFmpeg 4.4's libavcodec.so.58 (PATCHES.md #20); is ffmpeg4.4 installed?"
+    tmp=$(mktemp -d)
+    printf '%s\n' 'cmake_minimum_required(VERSION 3.16)' 'project(opencv_check CXX)' \
+        'find_package(OpenCV REQUIRED COMPONENTS core calib3d)' \
+        'message(STATUS "OpenCV_CONFIG=${OpenCV_DIR} ${OpenCV_VERSION}")' > "$tmp/CMakeLists.txt"
+    found=$(env -i HOME="$HOME" PATH=/usr/bin:/bin bash -c ". $root/setup.bash >/dev/null 2>&1; cmake -S $tmp -B $tmp/build 2>&1" \
+            | sed -n 's/^-- OpenCV_CONFIG=//p')
+    rm -rf "$tmp"
+    [[ $found == "$root/lib/cmake/opencv4 4.5.4" ]] \
+        || die "with ROS sourced, CMake finds OpenCV '${found:-nowhere}' instead of 4.5.4 in $root/lib/cmake/opencv4 (PATCHES.md #19)"
+    found=$(env -i HOME="$HOME" PATH=/usr/bin:/bin bash -c ". $root/setup.bash >/dev/null 2>&1; python3 -c 'import cv2; print(cv2.__version__, cv2.__file__)'" 2>&1) || true
+    [[ $found == "4.5.4 $root/lib/python3."*"/site-packages/cv2."*".so" ]] \
+        || die "with ROS sourced, Python's cv2 is not OpenCV 4.5.4 from $root (PATCHES.md #19):$(printf '\n    %s' "$found")"
+    echo "    OpenCV: cv_bridge, usb_cam, CMake and Python all use $root (4.5.4); usb_cam uses FFmpeg 4.4"
+}
+
+# (PATCHES.md #21) rqt loads C++ plugins (rqt_image_view, ...) through qt_gui_cpp's
+# Python bindings; without them it only warns and leaves those plugins out.
+check_rqt_cpp() {
+    local root=$1 out
+    out=$(env -i HOME="$HOME" PATH=/usr/bin:/bin bash -c ". $root/setup.bash >/dev/null 2>&1; python3 -c 'from qt_gui_cpp.cpp_binding_helper import qt_gui_cpp; print(qt_gui_cpp is not None)'" 2>&1) || true
+    [[ ${out##*$'\n'} == True ]] \
+        || die "rqt cannot load C++ plugins: qt_gui_cpp's Python bindings don't import (PATCHES.md #21):$(printf '\n    %s' "$out")"
+    echo "    rqt: C++ plugins load (qt_gui_cpp's Python bindings import)"
 }
 
 stages=()

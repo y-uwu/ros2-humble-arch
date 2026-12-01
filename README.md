@@ -16,11 +16,17 @@ from source with the fixes current Arch needs. It contains:
   `/dev/input/js*` devices), `teleop_twist_joy` and `teleop_twist_keyboard`.
   Ubuntu's `ros-humble-desktop` includes all of these except `joy_linux`, which
   is `sudo apt install ros-humble-joy-linux` there.
+- **Cameras:** `usb_cam`, `image_pipeline` (with `camera_calibration`),
+  `cv_bridge` and `image_geometry`, `image_transport_plugins` and
+  `rqt_image_view`: what `sudo apt install ros-humble-usb-cam
+  ros-humble-camera-calibration ros-humble-image-pipeline
+  ros-humble-rqt-image-view` installs on Ubuntu. `v4l2-ctl` comes with
+  `v4l-utils`, a dependency.
 
 Everything is pinned to the versions Humble released for Ubuntu 22.04
-(see [`extra.repos`](extra.repos)) and built against **Eigen 3.4.0** and
-**assimp 5.2.2**, the versions Ubuntu 22.04 ships, which install alongside ROS
-in `/opt/ros/humble`.
+(see [`extra.repos`](extra.repos)) and built against **Eigen 3.4.0**,
+**assimp 5.2.2** and **OpenCV 4.5.4**, the versions Ubuntu 22.04 ships, which
+install alongside ROS in `/opt/ros/humble`.
 
 It was made for a course that is taught and graded on Ubuntu 22.04. The goal is
 that a package that builds on this setup builds unchanged on the grader's
@@ -29,6 +35,10 @@ machine. Eigen 3.4.0 is part of that: course starter code that uses
 [PATCHES.md #6](PATCHES.md#6-eigen-5-dropped-eigen3_include_dirs)). So is
 assimp 5.2.2: RViz on Arch's assimp 6 refuses meshes that load on Ubuntu (see
 [PATCHES.md #18](PATCHES.md#18-rviz-and-moveit-refuse-some-meshes-not-enough-data-for-accessor)).
+And so is OpenCV 4.5.4: `cv_bridge`, and with it every camera package, doesn't
+build against Arch's OpenCV 5, and course vision code written on Ubuntu expects
+OpenCV 4's modules (see
+[PATCHES.md #19](PATCHES.md#19-cv_bridge-and-the-camera-packages-need-opencv-4)).
 
 ## Before you start
 
@@ -37,13 +47,12 @@ assimp 5.2.2: RViz on Arch's assimp 6 refuses meshes that load on Ubuntu (see
   a time with about one compiler job per 2 GB of RAM, so machines with less RAM
   take longer. The installed package is a few GB.
 - **It is a source build of 2022 software on a rolling distro.** It was last
-  built on Arch in October 2026 (Python 3.14, GCC 16, CMake 4); a future Arch
+  built on Arch in November 2026 (Python 3.14, GCC 16, CMake 4); a future Arch
   update can break it again. [PATCHES.md](PATCHES.md) lists every fix with the
   error it addresses, which is where to start when that happens.
 - **Not included:** the parts of MoveIt the course doesn't use, which are also
-  the ones that don't build on current Arch: perception (OpenCV 5),
-  `moveit_py`, benchmarks and hybrid planning. Also not included: Gazebo, and the
-  C++ rqt plugins such as `rqt_image_view`. See
+  the ones that didn't build on current Arch: perception, `moveit_py`,
+  benchmarks and hybrid planning. Also not included: Gazebo. See
   [PATCHES.md](PATCHES.md#known-limitations).
 - **Two Eigens.** The system Eigen 5 in `/usr` stays installed (other Arch
   packages need it). In shells with ROS sourced, CMake's `find_package(Eigen3)`
@@ -51,6 +60,9 @@ assimp 5.2.2: RViz on Arch's assimp 6 refuses meshes that load on Ubuntu (see
   using Eigen 5. In your own code, write `#include <Eigen/Dense>`, not
   `#include <eigen3/Eigen/Dense>`: the second form finds Eigen 5 and fails to
   compile ([PATCHES.md #15](PATCHES.md#15-include-eigen3eigen-mixes-eigen-34-and-eigen-5)).
+- **Two OpenCVs,** the same way: Arch's OpenCV 5 stays installed. In shells
+  with ROS sourced, CMake's `find_package(OpenCV)` and Python's `import cv2`
+  get OpenCV 4.5.4; everything else keeps using OpenCV 5.
 - **If you need exact Ubuntu behaviour or don't want to compile,** an Ubuntu
   22.04 container (e.g. [distrobox](https://distrobox.it/)) or
   [RoboStack](https://robostack.github.io/) gives you prebuilt Humble with no
@@ -134,7 +146,7 @@ ros2 doctor
 Then:
 
 - **Existing colcon workspaces:** delete `build/` and `install/` once and
-  rebuild. CMake caches where it found Eigen and assimp.
+  rebuild. CMake caches where it found Eigen, assimp and OpenCV.
   `grep Eigen3_DIR build/<package>/CMakeCache.txt` should then show
   `/opt/ros/humble/share/eigen3/cmake`.
 - **rviz2 on Wayland:** add `export QT_QPA_PLATFORM=xcb` to your shell config.
@@ -194,6 +206,7 @@ build.sh                 runs the two stages
 PKGBUILD                 ros2-humble-arch
 ros2-humble-arch.install message pacman prints after install
 extra.repos              repositories built on top of ros2.repos, pinned
+python_qt_binding-sip6.patch  our change to python_qt_binding (PATCHES.md #21)
 deps/aur.lock            AUR dependency recipes, build order, pinned commits
 deps/patches/            our changes to three of them
 PATCHES.md               every fix, with the error it addresses

@@ -2,8 +2,8 @@
 
 ROS 2 Humble was written for Ubuntu 22.04: Python 3.10, CMake 3.22, GCC 11 and
 Eigen 3.4, frozen in 2022. Arch is a rolling release and is years ahead of that.
-At the time of this release, Arch has Python 3.14, CMake 4, GCC 16, Eigen 5
-and assimp 6.
+At the time of this release, Arch has Python 3.14, CMake 4, GCC 16, Eigen 5,
+assimp 6, OpenCV 5, FFmpeg 9 and OpenSSL 4.
 Almost every fix below has the same cause: code that assumes the 2022 versions
 running on the current ones.
 
@@ -35,6 +35,11 @@ The starting point is the AUR `ros2-humble` recipe at commit `203d02b6e3f2`
 | 16 | MoveIt users fail: `liboctomath.a` "does not exist" | Keep static libraries | `PKGBUILD` (`options`), `build.sh check` |
 | 17 | Mitsubishi driver: `io_service` / `resolver::query` removed in Boost 1.87 | Boost 1.86 headers for that package only | `PKGBUILD`, `build.sh check` |
 | 18 | RViz and MoveIt refuse some meshes: "Not enough data for accessor" | Build against and ship assimp 5.2.2 | `PKGBUILD`, `build.sh check` |
+| 19 | `cv_bridge` and the camera packages need OpenCV 4 | Build against and ship OpenCV 4.5.4 | `PKGBUILD`, `build.sh check` |
+| 20 | `usb_cam` doesn't compile against FFmpeg 8 and later | Build it against Arch's `ffmpeg4.4` | `PKGBUILD`, `build.sh check` |
+| 21 | C++ rqt plugins (`rqt_image_view`): `qt_gui_cpp` needs SIP 4 | python_qt_binding uses sip-build (SIP 6) | `python_qt_binding-sip6.patch`, `PKGBUILD`, `build.sh check` |
+| 22 | Fast-DDS doesn't compile against OpenSSL 4 | Build against Arch's `openssl-3` | `PKGBUILD` |
+| 23 | `camera_calibration` can't save: `ndarray` has no `tostring` | Call `tobytes()` | `PKGBUILD` (`prepare()`) |
 
 ---
 
@@ -292,7 +297,7 @@ The MoveIt repository is imported whole, but these packages are in `_ignore`:
 
 | Package | Why |
 |---|---|
-| `moveit_ros_perception` | Needs `cv_bridge`, which only accepts OpenCV 4 or 3; Arch has OpenCV 5 |
+| `moveit_ros_perception` | Not used by the course. Left out because `cv_bridge` needed OpenCV 4; with OpenCV 4.5.4 included (#19) it may build now, but that hasn't been tried |
 | `moveit_ros_benchmarks` | Includes `boost/progress.hpp`, which Boost removed |
 | `moveit_py` | Python bindings, untested on Python 3.14 |
 | `moveit_hybrid_planning`, `moveit_ros_control_interface`, `moveit_chomp_optimizer_adapter`, `pilz_industrial_motion_planner_testutils` | Not used by the course |
@@ -637,6 +642,292 @@ link error for a program linked against it. With the `LD_LIBRARY_PATH` line,
 the program links and loads a mesh. It also links with the library where the
 package installs it and only ROS's `LD_LIBRARY_PATH`, as in a workspace.
 
+## 19. `cv_bridge` and the camera packages need OpenCV 4
+
+**Error** (building `cv_bridge`, which `usb_cam`, `image_pipeline` and
+`image_transport_plugins` all need):
+
+```
+CMake Error at CMakeLists.txt:47 (find_package):
+  Could not find a configuration file for package "OpenCV" that is compatible
+  with requested version "3".
+
+  The following configuration files were considered but not accepted:
+
+    /usr/lib/cmake/opencv5/OpenCVConfig.cmake, version: 5.0.0
+      The version found is not compatible with the version requested.
+```
+
+and in `image_geometry`:
+
+```
+Could NOT find OpenCV (missing: calib3d) (found version "5.0.0")
+```
+
+**Cause:** Ubuntu 22.04 ships OpenCV 4.5.4; Arch ships OpenCV 5.0. Humble's
+`cv_bridge` accepts only OpenCV 4 or 3. OpenCV 5 also reorganized its modules:
+`calib3d` was split into `calib`, `geometry` and `stereo`, and ArUco moved from
+opencv_contrib into `objdetect` with a different API. Course code written on
+Ubuntu (`find_package(OpenCV REQUIRED COMPONENTS calib3d)`,
+`cv::aruco::detectMarkers`, ...) runs into the same changes. Patching the ROS
+packages for OpenCV 5 would make them build, but your own code would then be
+written against a different OpenCV than the grader's.
+
+**Fix:** the package builds **OpenCV 4.5.4** and ships it in
+`/opt/ros/humble`, like Eigen 3.4.0 (#6) and assimp 5.2.2 (#18):
+
+- The sources are the upstream 4.5.4 releases of `opencv` and
+  `opencv_contrib`, checked against the sha256 in the PKGBUILD. They are the
+  same files, with the same sha256, as Arch's own `opencv` 4.5.4-1 package used
+  in October 2021.
+- `build()` builds it before ROS with Ubuntu's options where they matter here:
+  GTK 3 windows (`camera_calibration`'s window, `cv2.imshow`), FFmpeg (4.4,
+  #20) and V4L video input, Eigen (the 3.4.0 above), the system JPEG, PNG,
+  TIFF, WebP and OpenJPEG libraries, OpenCL, no run paths, and `cv2` as a single
+  module file. Every other optional library is switched off by name, so the
+  result doesn't depend on what else is installed (OpenCV would otherwise
+  pick up GStreamer, CUDA or LAPACK if they happen to be there).
+- Modules: every main module except `gapi` (`core`, `imgproc`, `imgcodecs`,
+  `videoio`, `highgui`, `calib3d`, `features2d`, `flann`, `dnn`, `objdetect`,
+  `photo`, `video`, `ml`, `stitching`), and `aruco` from opencv_contrib (the
+  ArUco API that code written on Ubuntu 22.04 uses), plus the Python module
+  `cv2`. In 4.5.4, `objdetect` (Haar cascades, HOG, QR codes) requires `dnn`,
+  and `dnn` reads model files with protobuf: it uses OpenCV's own copy (3.5.1,
+  compiled into `libopencv_dnn`), because Arch's protobuf is too new for
+  OpenCV's 2021 generated code. Ubuntu links its system protobuf 3.12 instead.
+  `gapi` would download a library while it configures. To add a module from
+  opencv_contrib, add it to `_opencv_modules`.
+- One change for current Arch: NumPy 2 removed `numpy.distutils`, which
+  OpenCV 4.5.4 uses to find NumPy's headers. Without help, its configure step
+  prints `numpy: NO (Python3 wrappers can not be generated)` and `cv2` is
+  silently left out, so `build()` passes the folder directly. The
+  `--include=cstdint` flag the PKGBUILD already adds for ROS is enough for GCC 16.
+- Unlike Eigen and assimp, OpenCV is configured for `/opt/ros/humble` and
+  installed into its staging folder with `DESTDIR`, because it compiles its
+  install folder into `libopencv_core` (where `cv::samples::findFile` looks for
+  data such as the Haar cascades). The staging folder goes on
+  `CMAKE_PREFIX_PATH` next to Eigen's and assimp's, and on `LD_LIBRARY_PATH`,
+  because OpenCV's libraries link each other privately (as `geometric_shapes`
+  links assimp, #18).
+- `package()` copies it into `/opt/ros/humble`, rewrites the staging path in
+  the text files of packages built against it, warns if any installed file
+  refers to Arch's OpenCV 5, and installs the license texts of OpenCV,
+  opencv_contrib and the third-party code compiled into OpenCV.
+- Arch's `opencv` stays installed (`ros2-arch-deps` depends on it). Its files
+  are `libopencv_*.so.500`, `/usr/include/opencv5` and `/usr/lib/cmake/opencv5`,
+  separate from ROS's `libopencv_*.so.4.5`, `/opt/ros/humble/include/opencv4`
+  and `/opt/ros/humble/lib/cmake/opencv4`.
+
+How it reaches your code: with ROS sourced, `find_package(OpenCV)` finds
+`/opt/ros/humble/lib/cmake/opencv4` before Arch's OpenCV 5, and `import cv2`
+loads the `cv2` in `/opt/ros/humble/lib/python3.14/site-packages`, because
+ROS's folders come first on `PYTHONPATH`. Without ROS sourced, everything gets
+Arch's OpenCV 5 as before. `./build.sh check` checks `cv_bridge`, `usb_cam`,
+CMake and Python. After installing, delete `build/` and `install/` once in
+workspaces built before, because CMake caches where it found OpenCV.
+
+Differences from Ubuntu's build that don't matter for ROS: Ubuntu also builds
+`gapi` and most of opencv_contrib (`face`, `ximgproc`, `tracking`, ...), and
+uses GStreamer, gphoto2, LAPACK, OpenEXR, GDAL, GDCM and VTK. It renames the
+libraries (`libopencv_core.so.4.5d`) and reverts one 4.5.4 change to keep its
+ABI. The functions of the modules built here are the same.
+
+**Rebuilding a kept `src/`:** delete the build folder of every package that
+found Arch's OpenCV 5, so CMake looks again, then build:
+
+```sh
+grep -l opencv5 src/build/*/CMakeCache.txt
+```
+
+delete the folder of each file it lists (`rm -rf src/build/<package>`; in a
+-6 tree that is `image_tools`, from ROS's demos), then `./build.sh package`.
+
+Tested in an up-to-date Arch container (GCC 16.2, CMake 4.4, Python 3.14,
+NumPy 2.5.4, Arch's OpenCV 5.0.0 installed), building ROS up to `usb_cam`,
+`image_pipeline`, `image_transport_plugins` and `rqt_image_view` with this
+PKGBUILD. OpenCV 4.5.4 configures with GTK 3, FFmpeg 4.4 (libavcodec 58.134),
+Eigen 3.4.0 and OpenCL, builds every module listed, and its `cv2` imports
+under NumPy 2.5. With the package installed, `./build.sh check` passes, and
+with ROS sourced `cv2` is 4.5.4 from `/opt/ros/humble`. A synthetic 8x5
+checkerboard with 40 mm squares, seen by a pinhole camera with known
+intrinsics (fx = fy = 900, cx 640, cy 360) and distortion (-0.25, 0.08), was
+published on `/image_raw` and calibrated with the course's command: the
+calibrator's GTK 3 window found the board, CALIBRATE gave fx 909, fy 911,
+cx 636, cy 358 and distortion (-0.256, 0.087), and SAVE wrote
+`/tmp/calibrationdata.tar.gz` with `ost.yaml` (with #23). `objdetect` (Haar
+cascades, HOG, the QR detector) and `dnn` load from `cv2`.
+
+Then built in full on a laptop over a kept 2026.02.20-6 `src/` (with
+`src/build/image_tools` deleted, as above) and used with a real USB webcam:
+`usb_cam` streamed 640x480 with the course's `pixel_format:=mjpeg2rgb`, the
+course's calibrator took 76 samples, CALIBRATE gave fx 923, fy 925, cx 311 and
+cy 241, SAVE wrote the tarball, and `rqt_image_view` showed the stream.
+Harmless messages seen there:
+
+- `usb_cam` prints `unknown control` for `white_balance_temperature_auto`,
+  `exposure_auto` and `focus_auto`. Its default parameters use older V4L2
+  control names; the camera keeps its own automatic settings, and
+  `v4l2-ctl --list-ctrls` lists the current names.
+- The calibrator raises `AttributeError: ... 'displaywidth'` if its window is
+  clicked before the first image arrives (an upstream bug).
+- Ctrl-C prints `ExternalShutdownException`, as Humble does on Ubuntu.
+
+## 20. `usb_cam` doesn't compile against FFmpeg 8 and later
+
+**Error** (building `usb_cam`):
+
+```
+include/usb_cam/formats/av_pixel_format_helper.hpp:747:32: error: 'AV_PIX_FMT_XVMC' was not declared in this scope; did you mean 'AV_PIX_FMT_XV30'?
+include/usb_cam/formats/mjpeg.hpp:167:7: error: 'avcodec_close' was not declared in this scope; did you mean 'avio_close'?
+```
+
+**Cause:** `usb_cam` decodes MJPEG cameras with FFmpeg's libavcodec (the
+course's `pixel_format:=mjpeg2rgb`). Humble's release, 0.8.1, still names a
+pixel format and a function that FFmpeg removed in 8.0. Arch ships FFmpeg 9;
+Ubuntu 22.04 ships FFmpeg 4.4.
+
+**Fix:** Arch's `ffmpeg4.4` package (4.4.8, the same 4.4 series as Ubuntu's
+4.4.2) installs next to the current FFmpeg: its libraries are
+`libavcodec.so.58` and so on (the current ones are `.so.63`), its headers are in
+`/usr/include/ffmpeg4.4` and its pkg-config files and development links in
+`/usr/lib/ffmpeg4.4`. `usb_cam` compiles against it with its source unchanged:
+
+- `build()` puts `/usr/lib/ffmpeg4.4/pkgconfig` on `PKG_CONFIG_PATH`. That is
+  enough for OpenCV's video input (#19).
+- `usb_cam` asks pkg-config for FFmpeg but then ignores the folders it reports,
+  so it would still read the headers in `/usr/include` (FFmpeg 9) and link
+  `/usr/lib/libavcodec.so`. On Ubuntu that is FFmpeg 4.4, so it never shows.
+  `build()` writes a small CMake file that puts FFmpeg 4.4's include and library
+  folders first, and passes it as `CMAKE_PROJECT_usb_cam_INCLUDE`, which CMake
+  reads right after `usb_cam`'s `project()` call and no other project reads
+  (the mechanism #17 uses for course code).
+- The same file adds `-Wno-non-c-typedef-for-linkage`. GCC 16 reports that
+  warning for two `typedef struct { ... }` in usb_cam's headers, and usb_cam
+  compiles with `-Werror`:
+
+  ```
+  include/usb_cam/formats/pixel_format_base.hpp:52:1: error: anonymous non-C-compatible type given name for linkage purposes by 'typedef' declaration [-Werror=non-c-typedef-for-linkage]
+  ```
+
+Nothing else in the package uses FFmpeg. `ffmpeg4.4` is in `depends`;
+`./build.sh check` checks that `usb_cam` loads `libavcodec.so.58`.
+
+Tested in the same container: `usb_cam` builds, and `libusb_cam.so` loads
+`libavcodec.so.58` and OpenCV 4.5.4. A 4:2:2 MJPEG frame decoded with usb_cam's
+own `MJPEG2RGB` converter (the `mjpeg2rgb` path) matches OpenCV's decode of the
+same file to within 0.74 levels on average, once the full-range-to-limited-range
+stretch that usb_cam's converter applies (on Ubuntu too) is accounted for. The
+node starts and reads the calibration file given as `camera_info_url`, then
+stops, because the container has no cameras (`/sys/class/video4linux` is
+missing).
+
+## 21. C++ rqt plugins (`rqt_image_view`): `qt_gui_cpp` needs SIP 4
+
+**Symptom:** `ros2 run rqt_image_view rqt_image_view` fails with
+`Package 'rqt_image_view' not found`, and rqt lists no C++ plugins. The AUR
+recipe has always skipped `qt_gui_cpp` and `rqt_gui_cpp`, because `qt_gui_cpp`
+doesn't build:
+
+```
+CMake Warning at .../share/python_qt_binding/cmake/sip_helper.cmake:25 (message):
+  SIP binding generator NOT available.
+CMake Error at src/CMakeLists.txt:10 (message):
+  No Python binding generator found.
+```
+
+**Cause:** rqt is written in Python and loads C++ plugins through
+`qt_gui_cpp`'s Python bindings (`libqt_gui_cpp_sip`). Humble's
+`python_qt_binding` (1.1.3) generates them with SIP 4: it imports
+`sipconfig` (or looks for a `sip` program) and runs a configure script that
+uses `distutils`. Arch has SIP 6, whose generator is `sip-build`, and
+`distutils` left Python in 3.12. Ubuntu 22.04 still has SIP 4.
+
+**Fix:** `python_qt_binding-sip6.patch` makes `python_qt_binding`'s
+`build_sip_binding()` generate the code with `sip-build` and compile it with
+CMake. This is how upstream `python_qt_binding` has done it since April 2026
+(ros-visualization/python_qt_binding#157), limited to Qt 5 as Humble is. The
+generated code uses the SIP ABI version Arch's PyQt5 was built with (read from
+PyQt5's `QtCore.toml`), and the module keeps the name and folder the old route
+used, so `qt_gui_cpp`'s own files are unchanged. `prepare()` applies the patch
+once; `qt_gui_cpp`, `rqt_gui_cpp` and `rqt_image_view` are built again.
+`pyqt-builder` (the PyQt project type `sip-build` uses) is in `makedepends`;
+`sip` comes with `ros2-arch-deps`.
+
+C++ rqt plugins in your own workspaces build and load the same way: they only
+link `qt_gui_cpp`. `./build.sh check` checks that `qt_gui_cpp`'s bindings
+import.
+
+Tested in the same container: `sip-build` 6.17 generates `qt_gui_cpp`'s
+bindings for SIP ABI 12.15 (Arch's PyQt5 5.15.11); they build, install as
+`qt_gui_cpp/libqt_gui_cpp_sip.so` and import with all their classes.
+`ros2 run rqt_image_view rqt_image_view /image_raw` opens rqt with the Image
+View plugin showing the synthetic camera's image.
+
+## 22. Fast-DDS doesn't compile against OpenSSL 4
+
+**Error** (building `fastrtps`; Arch moved to OpenSSL 4 in November 2026):
+
+```
+.../Fast-DDS/thirdparty/asio/asio/include/asio/ssl/impl/rfc2818_verification.ipp:65:17: error: invalid use of incomplete type 'ASN1_IA5STRING' {aka 'struct asn1_string_st'}
+.../Fast-DDS/thirdparty/asio/asio/include/asio/ssl/impl/rfc2818_verification.ipp:106:42: error: invalid conversion from 'const X509_NAME*' {aka 'const X509_name_st*'} to 'X509_NAME*' {aka 'X509_name_st*'} [-fpermissive]
+```
+
+A kept `src/` fails the same way: its `fastrtps` now reads OpenSSL 4's headers,
+so it compiles again.
+
+**Cause:** OpenSSL 4.0 made `ASN1_STRING` opaque and returns `const` pointers
+from its X509 name functions. Fast-DDS 2.6 (Humble's) builds its TLS transport
+with the copy of Asio in its source tree (`THIRDPARTY_Asio=FORCE`, see
+`build()`), which uses both. Ubuntu 22.04 ships OpenSSL 3.0, and earlier builds
+of this package used Arch's OpenSSL 3.6.
+
+**Fix:** Arch keeps OpenSSL 3 in its `openssl-3` package (3.5, the long-term
+support series; Arch's `python` still depends on it): `libssl.so.3` and
+`libcrypto.so.3`, headers in `/usr/include/openssl-3`, development links in
+`/usr/lib/openssl-3`. `build()` gives every package the settings CMake's
+FindOpenSSL uses (`OPENSSL_INCLUDE_DIR`, `OPENSSL_SSL_LIBRARY`,
+`OPENSSL_CRYPTO_LIBRARY`), so Fast-DDS, `rmw_fastrtps`, Cyclone DDS and
+`warehouse_ros` build against OpenSSL 3 as before. Because they are given on
+the command line, they also replace the OpenSSL 4 paths a kept build tree has
+cached. `openssl-3` is in `depends`. The installed package links
+`libssl.so.3` and `libcrypto.so.3`, like 2026.02.20-6.
+
+In your workspaces, a package that links `warehouse_ros` (MoveIt's warehouse
+does) finds OpenSSL itself and gets OpenSSL 4, so the program loads both.
+That works: OpenSSL versions its symbols (`OPENSSL_3.0.0`, `OPENSSL_4.0.0`),
+so each library keeps calling its own.
+
+Tested in the same container (`openssl` 4.1.0 and `openssl-3` 3.5.9
+installed): `fastrtps` failed with the error above, then built from the same
+tree with this change, as did `rmw_fastrtps` and Cyclone DDS; they link
+`libssl.so.3` and `libcrypto.so.3`.
+
+## 23. `camera_calibration` can't save: `ndarray` has no `tostring`
+
+**Error** (pressing SAVE in `cameracalibrator`):
+
+```
+    taradd(name, cv2.imencode(".png", im)[1].tostring())
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'numpy.ndarray' object has no attribute 'tostring'
+```
+
+`/tmp/calibrationdata.tar.gz` is left empty, so there is no `ost.yaml` to
+extract.
+
+**Cause:** NumPy 2.3 removed `ndarray.tostring()`, deprecated since 1.19;
+`tobytes()` is the same function under its current name. Humble's
+`camera_calibration` (3.0.9) still calls `tostring()` when it saves the sample
+images. Ubuntu 22.04 has NumPy 1.21; Arch has 2.5.
+
+**Fix:** `prepare()` changes the two calls in `camera_calibration`'s
+`calibrator.py` to `tobytes()`, once. SAVE then writes the same archive as on
+Ubuntu: the sample images, `ost.yaml` and `ost.txt`.
+
+Tested in the same container as #19: before the change SAVE failed as above;
+after it, SAVE wrote the archive with 45 sample images, `ost.yaml` and
+`ost.txt`, and it extracts as the course's instructions describe.
+
 ---
 
 ## Other changes from the AUR recipe
@@ -653,8 +944,12 @@ These aren't build fixes, but they differ from AUR `ros2-humble`:
   splits off the AUR build by default, so pacman offers to remove it too.
 - **Dependencies for the extra repositories:** `boost`, `fmt`, `tl-expected`,
   `qhull`, `bullet`, `libcap`, `elfutils`, `python-jinja`, `python-typeguard`,
-  `python-lxml`, `python-graphviz`, `python-rospkg`, `python-yaml` and `sdl2`
-  (for `joy`), the Arch equivalents of what rosdep installs for them on Ubuntu.
+  `python-lxml`, `python-graphviz`, `python-rospkg`, `python-yaml`, `sdl2`
+  (for `joy`), `libtheora` and `libogg` (`theora_image_transport`),
+  `python-semver` (`camera_calibration`) and `v4l-utils` (`usb_cam`), the Arch
+  equivalents of what rosdep installs for them on Ubuntu. OpenCV 4.5.4 (#19)
+  adds `gtk3`, `ffmpeg4.4`, `libjpeg-turbo`, `libpng`, `libtiff`, `libwebp` and
+  `openjpeg2`; OpenSSL 3 (#22) is `openssl-3`.
 - **Runtime dependencies Ubuntu's `ros-humble-desktop` pulls in:**
   `python-psutil` (needed by `ros2 doctor`) is in `depends`.
   `python-matplotlib` and `python-pyqtgraph` are `optdepends`. Without one of
@@ -687,10 +982,6 @@ These aren't build fixes, but they differ from AUR `ros2-humble`:
 - **Not included:** the MoveIt packages in #12, Gazebo, and anything else not in
   `ros2.repos` or `extra.repos`. To add a repository, see "Adding a package"
   in the README.
-- **C++ rqt plugins are not built.** The AUR recipe skips `qt_gui_cpp` and
-  `rqt_gui_cpp`, so `rqt_image_view` and other C++ rqt plugins are missing. The
-  Python plugins (`rqt_plot`, `rqt_graph`, `rqt_console`, ...) work.
-  Workaround: show images in `rviz2`.
 - **rviz2 on Wayland** needs `export QT_QPA_PLATFORM=xcb`. Ogre 1.12 requires
   GLX. Launch files start `rviz2` directly, so put the export in your shell
   config rather than in an alias.

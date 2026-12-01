@@ -5,7 +5,8 @@ post_install() {
       source /opt/ros/humble/setup.zsh     (zsh)
       source /opt/ros/humble/setup.bash    (bash)
     or add that line to ~/.zshrc / ~/.bashrc.
-==> This package ships Eigen 3.4.0 and assimp 5.2.2 inside /opt/ros/humble.
+==> This package ships Eigen 3.4.0, assimp 5.2.2 and OpenCV 4.5.4 inside
+    /opt/ros/humble.
     Delete build/ and install/ once in any colcon workspace built before it,
     because CMake caches where it found them.
 MSG
@@ -24,6 +25,13 @@ post_upgrade() {
         echo "==> RViz and MoveIt now load meshes with the assimp 5.2.2 in /opt/ros/humble,"
         echo "    as on Ubuntu 22.04. ROS no longer uses Arch's assimp package;"
         echo "    'pacman -Qdt' lists it if nothing else needs it."
+    fi
+    # 2026.02.20-7 ships OpenCV 4.5.4 and the camera packages (PATCHES.md #19 to #21).
+    if (( $(vercmp "$2" 2026.02.20-7) < 0 )); then
+        echo "==> With ROS sourced, CMake and Python (import cv2) now get the OpenCV 4.5.4"
+        echo "    in /opt/ros/humble, as on Ubuntu 22.04. Arch's OpenCV 5 stays installed"
+        echo "    for everything else. Added: usb_cam, image_pipeline (camera_calibration),"
+        echo "    cv_bridge, image_transport_plugins and rqt_image_view."
     fi
 }
 
